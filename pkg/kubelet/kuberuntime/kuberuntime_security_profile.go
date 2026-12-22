@@ -41,8 +41,14 @@ func (m *kubeGenericRuntimeManager) EnsureSecurityProfiles(ctx context.Context, 
 	logger := klog.FromContext(ctx)
 
 	var attempt uint32
+	var sandbox *runtimeapi.PodSandboxStatus
 	if podStatus != nil && len(podStatus.SandboxStatuses) > 0 {
 		attempt = podStatus.SandboxStatuses[0].GetMetadata().GetAttempt()
+		// A sandbox that is not ready gets replaced, with the handler that the
+		// RuntimeClass has by then.
+		if podStatus.SandboxStatuses[0].State == runtimeapi.PodSandboxState_SANDBOX_READY {
+			sandbox = podStatus.SandboxStatuses[0]
+		}
 	}
 	// Pulls only need the identity of the pod, not the full sandbox config,
 	// which this avoids generating on every sync.
@@ -56,9 +62,12 @@ func (m *kubeGenericRuntimeManager) EnsureSecurityProfiles(ctx context.Context, 
 		Labels:      newPodLabels(pod),
 		Annotations: newPodAnnotations(pod),
 	}
-	podRuntimeHandler, err := m.getPodRuntimeHandler(pod)
-	if err != nil {
-		return err
+	podRuntimeHandler := ""
+	if utilfeature.DefaultFeatureGate.Enabled(features.RuntimeClassInImageCriAPI) {
+		var err error
+		if podRuntimeHandler, err = m.runtimeHandlerForSandbox(pod, sandbox); err != nil {
+			return err
+		}
 	}
 	objRef, err := ref.GetReference(legacyscheme.Scheme, pod)
 	if err != nil {

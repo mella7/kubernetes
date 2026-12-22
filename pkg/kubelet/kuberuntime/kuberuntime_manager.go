@@ -2476,6 +2476,10 @@ func (m *kubeGenericRuntimeManager) SyncPod(ctx context.Context, pod *v1.Pod, po
 
 	// Step 4: Create a sandbox for the pod if necessary.
 	podSandboxID := podContainerChanges.SandboxID
+	var podSandboxStatus *runtimeapi.PodSandboxStatus
+	if podStatus != nil && len(podStatus.SandboxStatuses) > 0 {
+		podSandboxStatus = podStatus.SandboxStatuses[0]
+	}
 	if podContainerChanges.CreateSandbox {
 		var msg string
 		var err error
@@ -2566,6 +2570,7 @@ func (m *kubeGenericRuntimeManager) SyncPod(ctx context.Context, pod *v1.Pod, po
 			result.Fail(errors.New("pod sandbox status is nil"))
 			return
 		}
+		podSandboxStatus = resp.GetStatus()
 
 		// If we ever allow updating a pod from non-host-network to
 		// host-network, we may use a stale IP.
@@ -2623,6 +2628,9 @@ func (m *kubeGenericRuntimeManager) SyncPod(ctx context.Context, pod *v1.Pod, po
 		}
 	}
 
+	// Runtime handler of the pod's sandbox, set by lazyStart before any container is started.
+	var runtimeHandler string
+
 	// Helper containing boilerplate common to starting all types of containers.
 	// typeName is a description used to describe this type of container in log messages,
 	// currently: "container", "init container" or "ephemeral container"
@@ -2652,7 +2660,7 @@ func (m *kubeGenericRuntimeManager) SyncPod(ctx context.Context, pod *v1.Pod, po
 		}
 
 		// NOTE (aramase) podIPs are populated for single stack and dual stack clusters. Send only podIPs.
-		msg, err = m.startContainer(ctx, podSandboxID, podSandboxConfig, spec, pod, podStatus, pullSecrets, podIP, podIPs, imageVolumes)
+		msg, err = m.startContainer(ctx, podSandboxID, podSandboxConfig, spec, pod, podStatus, pullSecrets, podIP, podIPs, imageVolumes, runtimeHandler)
 		incrementImageVolumeMetrics(err, msg, spec.container, imageVolumes)
 		if err != nil {
 			// startContainer() returns well-defined error codes that have reasonable cardinality for metrics and are
@@ -2695,7 +2703,13 @@ func (m *kubeGenericRuntimeManager) SyncPod(ctx context.Context, pod *v1.Pod, po
 		var err error
 
 		if podSandboxConfig == nil {
-			podSandboxConfig, err = m.generatePodSandboxConfig(ctx, pod, podContainerChanges.Attempt)
+			runtimeHandler, err = m.runtimeHandlerForSandbox(pod, podSandboxStatus)
+			if err != nil {
+				logger.Error(err, "Get runtime handler for pod failed", "pod", klog.KObj(pod))
+				result.Fail(fmt.Errorf("get runtime handler for pod %q failed: %w", format.Pod(pod), err))
+				return nil
+			}
+			podSandboxConfig, err = m.generatePodSandboxConfig(ctx, pod, podContainerChanges.Attempt, runtimeHandler)
 			if err != nil {
 				logger.Error(err, "GeneratePodSandboxConfig for pod failed", "pod", klog.KObj(pod))
 				result.Fail(fmt.Errorf("GeneratePodSandboxConfig for pod %q failed: %w", format.Pod(pod), err))
@@ -2704,7 +2718,7 @@ func (m *kubeGenericRuntimeManager) SyncPod(ctx context.Context, pod *v1.Pod, po
 		}
 
 		if imageVolumePullResults == nil {
-			imageVolumePullResults, err = m.getImageVolumes(ctx, pod, podSandboxConfig, pullSecrets)
+			imageVolumePullResults, err = m.getImageVolumes(ctx, pod, podSandboxConfig, pullSecrets, runtimeHandler)
 			if err != nil {
 				// Don't start any containers until we have all image volumes.
 				logger.Error(err, "Get image volumes for pod failed", "pod", klog.KObj(pod))
@@ -2849,17 +2863,13 @@ func (m *kubeGenericRuntimeManager) toKubeContainerImageVolumes(ctx context.Cont
 	return imageVolumes, nil
 }
 
-func (m *kubeGenericRuntimeManager) getImageVolumes(ctx context.Context, pod *v1.Pod, podSandboxConfig *runtimeapi.PodSandboxConfig, pullSecrets []v1.Secret) (imageVolumePulls, error) {
+func (m *kubeGenericRuntimeManager) getImageVolumes(ctx context.Context, pod *v1.Pod, podSandboxConfig *runtimeapi.PodSandboxConfig, pullSecrets []v1.Secret, runtimeHandler string) (imageVolumePulls, error) {
 	logger := klog.FromContext(ctx)
 	if !utilfeature.DefaultFeatureGate.Enabled(features.ImageVolume) {
 		return nil, nil
 	}
 
-	podRuntimeHandler, err := m.getPodRuntimeHandler(pod)
-	if err != nil {
-		logger.Error(err, "Failed to get pod runtime handler", "pod", klog.KObj(pod))
-		return nil, err
-	}
+	podRuntimeHandler := imageRuntimeHandler(runtimeHandler)
 
 	dynamicVolumesEnabled := utilfeature.DefaultFeatureGate.Enabled(features.DynamicNodeLocalEphemeralVolumes)
 	res := make(imageVolumePulls)

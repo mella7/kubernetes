@@ -288,7 +288,7 @@ func TestStartContainerSecurityProfile(t *testing.T) {
 				},
 			}
 			sandbox, _ := makeAndSetFakePod(tCtx, m, fakeRuntime, pod)
-			sandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 0)
+			sandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 0, "")
 			require.NoError(t, err)
 			for _, e := range tc.pullErrs {
 				fakeImageService.InjectError("PullSecurityProfile", e)
@@ -296,7 +296,7 @@ func TestStartContainerSecurityProfile(t *testing.T) {
 			fakeRuntime.Called = nil
 
 			for range tc.starts {
-				_, err = m.startContainer(tCtx, sandbox.Id, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, &kubecontainer.PodStatus{}, nil, "", nil, nil)
+				_, err = m.startContainer(tCtx, sandbox.Id, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, &kubecontainer.PodStatus{}, nil, "", nil, nil, "")
 			}
 			if tc.expectedErr != nil {
 				// The error is a sentinel so that the container's waiting

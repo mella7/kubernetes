@@ -203,7 +203,28 @@ func TestPodSandboxChanged(t *testing.T) {
 type fakeRuntimeHandlerResolver struct{}
 
 func (*fakeRuntimeHandlerResolver) LookupRuntimeHandler(s *string) (string, error) {
-	return "", nil
+	return "from-class", nil
+}
+
+func TestRuntimeHandlerForSandbox(t *testing.T) {
+	class := "class"
+	for desc, test := range map[string]struct {
+		className *string
+		sandbox   *runtimeapi.PodSandboxStatus
+		expected  string
+	}{
+		"no RuntimeClass, runtime reports its default": {sandbox: &runtimeapi.PodSandboxStatus{RuntimeHandler: "runc"}, expected: ""},
+		"no sandbox yet":                      {className: &class, expected: "from-class"},
+		"runtime does not report the handler": {className: &class, sandbox: &runtimeapi.PodSandboxStatus{}, expected: "from-class"},
+		"handler from the sandbox":            {className: &class, sandbox: &runtimeapi.PodSandboxStatus{RuntimeHandler: "from-sandbox"}, expected: "from-sandbox"},
+	} {
+		t.Run(desc, func(t *testing.T) {
+			pod := &v1.Pod{Spec: v1.PodSpec{RuntimeClassName: test.className}}
+			actual, err := RuntimeHandlerForSandbox(pod, test.sandbox, &fakeRuntimeHandlerResolver{})
+			require.NoError(t, err)
+			require.Equal(t, test.expected, actual)
+		})
+	}
 }
 
 func TestNamespacesForPod(t *testing.T) {
@@ -350,7 +371,7 @@ func TestNamespacesForPod(t *testing.T) {
 			fakeRuntimeHelper := kubecontainertest.FakeRuntimeHelper{
 				RuntimeHandlers: test.runtimeHandlers,
 			}
-			actual, err := NamespacesForPod(tCtx, test.input, &fakeRuntimeHelper, &fakeRuntimeHandlerResolver{})
+			actual, err := NamespacesForPod(tCtx, test.input, &fakeRuntimeHelper, "")
 			if test.expErr {
 				require.Error(t, err)
 			} else {

@@ -206,7 +206,7 @@ func makeAndSetFakePod(tCtx ktesting.TContext, m *kubeGenericRuntimeManager, fak
 // makeFakePodSandbox creates a fake pod sandbox based on a sandbox template.
 func makeFakePodSandbox(tCtx ktesting.TContext, m *kubeGenericRuntimeManager, template sandboxTemplate) *apitest.FakePodSandbox {
 	t := tCtx.TB()
-	config, err := m.generatePodSandboxConfig(tCtx, template.pod, template.attempt)
+	config, err := m.generatePodSandboxConfig(tCtx, template.pod, template.attempt, "")
 	assert.NoError(t, err, "generatePodSandboxConfig for sandbox template %+v", template)
 
 	podSandboxID := apitest.BuildSandboxName(config.Metadata)
@@ -249,10 +249,10 @@ func makeFakePodSandboxes(tCtx ktesting.TContext, m *kubeGenericRuntimeManager, 
 // makeFakeContainer creates a fake container based on a container template.
 func makeFakeContainer(tCtx ktesting.TContext, m *kubeGenericRuntimeManager, template containerTemplate) *apitest.FakeContainer {
 	t := tCtx.TB()
-	sandboxConfig, err := m.generatePodSandboxConfig(tCtx, template.pod, template.sandboxAttempt)
+	sandboxConfig, err := m.generatePodSandboxConfig(tCtx, template.pod, template.sandboxAttempt, "")
 	assert.NoError(t, err, "generatePodSandboxConfig for container template %+v", template)
 
-	containerConfig, _, err := m.generateContainerConfig(tCtx, template.container, template.pod, template.attempt, "", template.container.Image, []string{}, nil, nil)
+	containerConfig, _, err := m.generateContainerConfig(tCtx, template.container, template.pod, template.attempt, "", template.container.Image, []string{}, nil, nil, "")
 	assert.NoError(t, err, "generateContainerConfig for container template %+v", template)
 
 	podSandboxID := apitest.BuildSandboxName(sandboxConfig.Metadata)
@@ -5026,7 +5026,7 @@ func TestGetImageVolumes(t *testing.T) {
 		},
 	} {
 
-		imageVolumePulls, err := manager.getImageVolumes(tCtx, tc.pod, podSandboxConfig, nil)
+		imageVolumePulls, err := manager.getImageVolumes(tCtx, tc.pod, podSandboxConfig, nil, "")
 		if tc.expectedError != nil {
 			require.EqualError(t, err, tc.expectedError.Error())
 		} else {
@@ -7762,7 +7762,7 @@ func TestSysctlFiltering(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			tCtx := ktesting.Init(t)
 			pod := createTestPodFunc(test.hostNetwork, test.hostIPC, test.hostUsers)
-			config, err := m.generatePodSandboxLinuxConfig(tCtx, pod)
+			config, err := m.generatePodSandboxLinuxConfig(tCtx, pod, "")
 			require.NoError(t, err)
 			if !reflect.DeepEqual(test.expectedSysctls, config.Sysctls) {
 				t.Errorf("Expected sysctls %v, got %v", test.expectedSysctls, config.Sysctls)
@@ -8699,7 +8699,7 @@ func TestComputePodActions_DynamicVolumeContainerStartReadiness(t *testing.T) {
 	assert.Equal(t, []int{0}, readyActions.EphemeralContainersToStart)
 
 	// 4. getImageVolumes skips unreferenced unused-img and records dyn-img in actuatedState once pulled.
-	pulls, err := m.getImageVolumes(tCtx, pod, &runtimeapi.PodSandboxConfig{}, nil)
+	pulls, err := m.getImageVolumes(tCtx, pod, &runtimeapi.PodSandboxConfig{}, nil, "")
 	require.NoError(t, err)
 	assert.Contains(t, pulls, "dyn-img")
 	assert.NotContains(t, pulls, "unused-img", "unreferenced OCI Image volume must be skipped")

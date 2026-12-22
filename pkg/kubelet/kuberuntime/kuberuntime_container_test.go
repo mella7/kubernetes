@@ -936,7 +936,7 @@ func testLifeCycleHook(t *testing.T, testPod *v1.Pod, testContainer *v1.Containe
 		tCtx := ktesting.Init(t)
 		// Fake all the things you need before trying to create a container
 		fakeSandBox, _ := makeAndSetFakePod(tCtx, m, fakeRuntime, testPod)
-		fakeSandBoxConfig, _ := m.generatePodSandboxConfig(tCtx, testPod, 0)
+		fakeSandBoxConfig, _ := m.generatePodSandboxConfig(tCtx, testPod, 0, "")
 		testContainer.Lifecycle = cmdPostStart
 		fakePodStatus := &kubecontainer.PodStatus{
 			ContainerStatuses: []*kubecontainer.Status{
@@ -953,7 +953,7 @@ func testLifeCycleHook(t *testing.T, testPod *v1.Pod, testContainer *v1.Containe
 		}
 
 		// Now try to create a container, which should in turn invoke PostStart Hook
-		_, err := m.startContainer(tCtx, fakeSandBox.Id, fakeSandBoxConfig, containerStartSpec(testContainer), testPod, fakePodStatus, nil, "", []string{}, nil)
+		_, err := m.startContainer(tCtx, fakeSandBox.Id, fakeSandBoxConfig, containerStartSpec(testContainer), testPod, fakePodStatus, nil, "", []string{}, nil, "")
 		if err != nil {
 			t.Errorf("startContainer error =%v", err)
 		}
@@ -1526,7 +1526,7 @@ func TestContainerVolumeMountsActuatedState(t *testing.T) {
 		},
 	}
 
-	sandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 0)
+	sandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 0, "")
 	require.NoError(t, err)
 	sandboxID, err := fakeRuntime.RunPodSandbox(tCtx, sandboxConfig, "")
 	require.NoError(t, err)
@@ -1536,7 +1536,7 @@ func TestContainerVolumeMountsActuatedState(t *testing.T) {
 	// Starting the container records its whole spec, including volumeMounts, even when
 	// DynamicNodeLocalEphemeralVolumes is disabled.
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DynamicNodeLocalEphemeralVolumes, false)
-	msg, err := m.startContainer(tCtx, sandboxID, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, podStatus, nil, "", nil, nil)
+	msg, err := m.startContainer(tCtx, sandboxID, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, podStatus, nil, "", nil, nil, "")
 	require.NoError(t, err, msg)
 	gotMounts, found := m.actuatedState.GetContainerVolumeMounts(pod.UID, "c1")
 	require.True(t, found)
@@ -1544,7 +1544,7 @@ func TestContainerVolumeMountsActuatedState(t *testing.T) {
 
 	// When DynamicNodeLocalEphemeralVolumes is enabled, starting the container records its volumeMounts in the actuation checkpoint.
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, features.DynamicNodeLocalEphemeralVolumes, true)
-	msg, err = m.startContainer(tCtx, sandboxID, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, podStatus, nil, "", nil, nil)
+	msg, err = m.startContainer(tCtx, sandboxID, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, podStatus, nil, "", nil, nil, "")
 	require.NoError(t, err, msg)
 
 	gotMounts, found = m.actuatedState.GetContainerVolumeMounts(pod.UID, "c1")
@@ -1559,7 +1559,7 @@ func TestContainerVolumeMountsActuatedState(t *testing.T) {
 		},
 	}
 	pod.Spec.Containers[0].VolumeMounts = updatedMounts
-	msg, err = m.startContainer(tCtx, sandboxID, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, podStatus, nil, "", nil, nil)
+	msg, err = m.startContainer(tCtx, sandboxID, sandboxConfig, containerStartSpec(&pod.Spec.Containers[0]), pod, podStatus, nil, "", nil, nil, "")
 	require.NoError(t, err, msg)
 
 	gotMounts, found = m.actuatedState.GetContainerVolumeMounts(pod.UID, "c1")

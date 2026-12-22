@@ -63,6 +63,7 @@ import (
 	"k8s.io/kubernetes/pkg/kubelet/envvars"
 	"k8s.io/kubernetes/pkg/kubelet/images"
 	"k8s.io/kubernetes/pkg/kubelet/kuberuntime"
+	runtimeutil "k8s.io/kubernetes/pkg/kubelet/kuberuntime/util"
 	"k8s.io/kubernetes/pkg/kubelet/metrics"
 	kubepod "k8s.io/kubernetes/pkg/kubelet/pod"
 	"k8s.io/kubernetes/pkg/kubelet/status"
@@ -708,12 +709,12 @@ func (kl *Kubelet) EffectiveEphemeralVolumeLimit(pod *v1.Pod, volumeName string)
 
 // GenerateRunContainerOptions generates the RunContainerOptions, which can be used by
 // the container runtime to set parameters for launching a container.
-func (kl *Kubelet) GenerateRunContainerOptions(ctx context.Context, pod *v1.Pod, container *v1.Container, podIP string, podIPs []string, imageVolumes kubecontainer.ImageVolumes) (*kubecontainer.RunContainerOptions, func(), error) {
+func (kl *Kubelet) GenerateRunContainerOptions(ctx context.Context, pod *v1.Pod, container *v1.Container, podIP string, podIPs []string, imageVolumes kubecontainer.ImageVolumes, runtimeHandler string) (*kubecontainer.RunContainerOptions, func(), error) {
 	logger := klog.FromContext(ctx)
-	if err := kl.checkCgroupNamespaceSupport(pod, container); err != nil {
+	if err := kl.checkCgroupNamespaceSupport(container, runtimeHandler); err != nil {
 		return nil, nil, err
 	}
-	supportsRRO := kl.runtimeClassSupportsRecursiveReadOnlyMounts(logger, pod)
+	supportsRRO := kl.supportsRecursiveReadOnlyMounts(logger, runtimeHandler)
 
 	opts, err := kl.containerManager.GetResources(ctx, pod, container)
 	if err != nil {
@@ -2514,7 +2515,18 @@ func logPodCgroupReadError(logger klog.Logger, err error, msg string, pod *v1.Po
 // statuses into API container statuses.
 func (kl *Kubelet) convertToAPIContainerStatuses(ctx context.Context, pod *v1.Pod, podStatus *kubecontainer.PodStatus, previousStatus []v1.ContainerStatus, containers []v1.Container, imageVolumeNames sets.Set[string], hasInitContainers bool, containerType podutil.ContainerType, podRestarting bool) []v1.ContainerStatus {
 	logger := klog.FromContext(ctx)
-	supportsRRO := kl.runtimeClassSupportsRecursiveReadOnlyMounts(logger, pod)
+	supportsRRO := false
+	if kl.runtimeClassManager != nil {
+		var sandbox *runtimeapi.PodSandboxStatus
+		if len(podStatus.SandboxStatuses) > 0 {
+			sandbox = podStatus.SandboxStatuses[0]
+		}
+		if runtimeHandler, err := runtimeutil.RuntimeHandlerForSandbox(pod, sandbox, kl.runtimeClassManager); err != nil {
+			logger.Error(err, "failed to look up the runtime handler", "runtimeClassName", pod.Spec.RuntimeClassName)
+		} else {
+			supportsRRO = kl.supportsRecursiveReadOnlyMounts(logger, runtimeHandler)
+		}
+	}
 	specContainers := make(map[string]*v1.Container, len(containers))
 	for i := range containers {
 		specContainers[containers[i].Name] = &containers[i]
@@ -3208,17 +3220,12 @@ func (kl *Kubelet) cleanupOrphanedPodCgroups(logger klog.Logger, pcm cm.PodConta
 	}
 }
 
-func (kl *Kubelet) runtimeClassSupportsRecursiveReadOnlyMounts(logger klog.Logger, pod *v1.Pod) bool {
+// supportsRecursiveReadOnlyMounts returns whether the runtime handler of a pod supports recursive read-only mounts.
+func (kl *Kubelet) supportsRecursiveReadOnlyMounts(logger klog.Logger, runtimeHandler string) bool {
 	if kl.runtimeClassManager == nil {
 		return false
 	}
-	runtimeHandlerName, err := kl.runtimeClassManager.LookupRuntimeHandler(pod.Spec.RuntimeClassName)
-	if err != nil {
-		logger.Error(err, "failed to look up the runtime handler", "runtimeClassName", pod.Spec.RuntimeClassName)
-		return false
-	}
-	runtimeHandlers := kl.runtimeState.runtimeHandlers()
-	return runtimeHandlerSupportsRecursiveReadOnlyMounts(logger, runtimeHandlerName, runtimeHandlers)
+	return runtimeHandlerSupportsRecursiveReadOnlyMounts(logger, runtimeHandler, kl.runtimeState.runtimeHandlers())
 }
 
 // runtimeHandlerSupportsRecursiveReadOnlyMounts checks whether the runtime handler supports recursive read-only mounts.
@@ -3239,23 +3246,15 @@ func runtimeHandlerSupportsRecursiveReadOnlyMounts(logger klog.Logger, runtimeHa
 
 // checkCgroupNamespaceSupport returns an error if the container specifies hostCgroupNamespace
 // but the kubelet or the runtime handler cannot honor it, so that the field is not silently ignored.
-func (kl *Kubelet) checkCgroupNamespaceSupport(pod *v1.Pod, container *v1.Container) error {
+func (kl *Kubelet) checkCgroupNamespaceSupport(container *v1.Container, runtimeHandler string) error {
 	if container.HostCgroupNamespace == nil {
 		return nil
 	}
 	if !utilfeature.DefaultFeatureGate.Enabled(features.CgroupNamespacesSupport) {
 		return fmt.Errorf("container %q specifies hostCgroupNamespace, but the %s feature gate is disabled on the kubelet", container.Name, features.CgroupNamespacesSupport)
 	}
-	var runtimeHandlerName string
-	if kl.runtimeClassManager != nil {
-		var err error
-		runtimeHandlerName, err = kl.runtimeClassManager.LookupRuntimeHandler(pod.Spec.RuntimeClassName)
-		if err != nil {
-			return fmt.Errorf("failed to look up the runtime handler: %w", err)
-		}
-	}
-	if !runtimeHandlerSupportsCgroupNamespaces(runtimeHandlerName, kl.runtimeState.runtimeHandlers()) {
-		return fmt.Errorf("container %q specifies hostCgroupNamespace, but the runtime handler %q does not support cgroup namespaces", container.Name, runtimeHandlerName)
+	if !runtimeHandlerSupportsCgroupNamespaces(runtimeHandler, kl.runtimeState.runtimeHandlers()) {
+		return fmt.Errorf("container %q specifies hostCgroupNamespace, but the runtime handler %q does not support cgroup namespaces", container.Name, runtimeHandler)
 	}
 	return nil
 }

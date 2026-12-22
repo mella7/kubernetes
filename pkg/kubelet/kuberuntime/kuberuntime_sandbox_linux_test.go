@@ -534,7 +534,7 @@ func TestGeneratePodSandboxConfigWithLinuxSecurityContext(t *testing.T) {
 		},
 	}
 
-	podSandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 1)
+	podSandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 1, "")
 	assert.NoError(t, err)
 	assert.Equal(t, expectedLinuxPodSandboxConfig.SecurityContext.SelinuxOptions, podSandboxConfig.Linux.SecurityContext.SelinuxOptions)
 	assert.Equal(t, expectedLinuxPodSandboxConfig.SecurityContext.RunAsUser, podSandboxConfig.Linux.SecurityContext.RunAsUser)
@@ -598,7 +598,7 @@ func TestGeneratePodSandboxLinuxConfigSupplementalGroupsPolicy(t *testing.T) {
 	}
 
 	for i, test := range tests {
-		config, err := m.generatePodSandboxLinuxConfig(tCtx, test.pod)
+		config, err := m.generatePodSandboxLinuxConfig(tCtx, test.pod, "")
 		if test.expectedErr {
 			assert.NotEmptyf(t, err, "TestCase[%d]: %s", i, test.description)
 			assert.Emptyf(t, config, "TestCase[%d]: %s", i, test.description)

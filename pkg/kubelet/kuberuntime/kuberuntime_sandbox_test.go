@@ -62,7 +62,7 @@ func TestGeneratePodSandboxConfig(t *testing.T) {
 		},
 	}
 
-	podSandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 1)
+	podSandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 1, "")
 	assert.NoError(t, err)
 	assert.Equal(t, expectedLabels, podSandboxConfig.Labels)
 	assert.Equal(t, expectedLogDirectory, podSandboxConfig.LogDirectory)
@@ -95,7 +95,7 @@ func TestGeneratePodSandboxConfigPodNetwork(t *testing.T) {
 			pod.Spec.HostNetwork = tc.hostNetwork
 			// Namespace options are only generated with a (defaulted) security context.
 			pod.Spec.SecurityContext = &v1.PodSecurityContext{}
-			podSandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 1)
+			podSandboxConfig, err := m.generatePodSandboxConfig(tCtx, pod, 1, "")
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, podSandboxConfig.PodNetwork)
 			assert.Equal(t, tc.expectedNetnsOpt, podSandboxConfig.GetLinux().GetSecurityContext().GetNamespaceOptions().GetNetwork())
@@ -165,7 +165,7 @@ func TestGeneratePodSandboxLinuxConfigSeccomp(t *testing.T) {
 	}
 
 	for i, test := range tests {
-		config, _ := m.generatePodSandboxLinuxConfig(tCtx, test.pod)
+		config, _ := m.generatePodSandboxLinuxConfig(tCtx, test.pod, "")
 		actualProfile := config.SecurityContext.Seccomp.ProfileType.String()
 		assert.EqualValues(t, test.expectedProfile, actualProfile, "TestCase[%d]: %s", i, test.description)
 	}

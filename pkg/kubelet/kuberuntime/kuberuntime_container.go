@@ -187,21 +187,13 @@ func calcRestartCountByLogDir(path string) (int, error) {
 	return restartCount, nil
 }
 
-func (m *kubeGenericRuntimeManager) getPodRuntimeHandler(pod *v1.Pod) (podRuntimeHandler string, err error) {
-	// If RuntimeClassInImageCriAPI feature gate is enabled, pass runtimehandler
-	// information for the runtime class specified. If not runtime class is
-	// specified, then pass ""
+// imageRuntimeHandler returns the runtime handler to pass to the CRI image
+// service. It is empty unless the RuntimeClassInImageCriAPI feature is enabled.
+func imageRuntimeHandler(runtimeHandler string) string {
 	if utilfeature.DefaultFeatureGate.Enabled(features.RuntimeClassInImageCriAPI) {
-		if pod.Spec.RuntimeClassName != nil && *pod.Spec.RuntimeClassName != "" {
-			podRuntimeHandler, err = m.runtimeClassManager.LookupRuntimeHandler(pod.Spec.RuntimeClassName)
-			if err != nil {
-				msg := fmt.Sprintf("Failed to lookup runtimeHandler for runtimeClassName %v", pod.Spec.RuntimeClassName)
-				return msg, err
-			}
-		}
+		return runtimeHandler
 	}
-
-	return podRuntimeHandler, nil
+	return ""
 }
 
 // startContainer starts a container and returns a message indicates why it is failed on error.
@@ -210,15 +202,12 @@ func (m *kubeGenericRuntimeManager) getPodRuntimeHandler(pod *v1.Pod) (podRuntim
 // * create the container
 // * start the container
 // * run the post start lifecycle hooks (if applicable)
-func (m *kubeGenericRuntimeManager) startContainer(ctx context.Context, podSandboxID string, podSandboxConfig *runtimeapi.PodSandboxConfig, spec *startSpec, pod *v1.Pod, podStatus *kubecontainer.PodStatus, pullSecrets []v1.Secret, podIP string, podIPs []string, imageVolumes kubecontainer.ImageVolumes) (string, error) {
+func (m *kubeGenericRuntimeManager) startContainer(ctx context.Context, podSandboxID string, podSandboxConfig *runtimeapi.PodSandboxConfig, spec *startSpec, pod *v1.Pod, podStatus *kubecontainer.PodStatus, pullSecrets []v1.Secret, podIP string, podIPs []string, imageVolumes kubecontainer.ImageVolumes, runtimeHandler string) (string, error) {
 	logger := klog.FromContext(ctx)
 	container := spec.container
 
 	// Step 1: pull the security profile and the image.
-	podRuntimeHandler, err := m.getPodRuntimeHandler(pod)
-	if err != nil {
-		return "", err
-	}
+	podRuntimeHandler := imageRuntimeHandler(runtimeHandler)
 
 	ref, err := kubecontainer.GenerateContainerRef(pod, container)
 	if err != nil {
@@ -269,7 +258,7 @@ func (m *kubeGenericRuntimeManager) startContainer(ctx context.Context, podSandb
 		return s.Message(), ErrCreateContainerConfig
 	}
 
-	containerConfig, cleanupAction, err := m.generateContainerConfig(ctx, container, pod, restartCount, podIP, imageRef, podIPs, target, imageVolumes)
+	containerConfig, cleanupAction, err := m.generateContainerConfig(ctx, container, pod, restartCount, podIP, imageRef, podIPs, target, imageVolumes, runtimeHandler)
 	if cleanupAction != nil {
 		defer cleanupAction()
 	}
@@ -370,8 +359,8 @@ func (m *kubeGenericRuntimeManager) startContainer(ctx context.Context, podSandb
 }
 
 // generateContainerConfig generates container config for kubelet runtime v1.
-func (m *kubeGenericRuntimeManager) generateContainerConfig(ctx context.Context, container *v1.Container, pod *v1.Pod, restartCount int, podIP, imageRef string, podIPs []string, nsTarget *kubecontainer.ContainerID, imageVolumes kubecontainer.ImageVolumes) (*runtimeapi.ContainerConfig, func(), error) {
-	opts, cleanupAction, err := m.runtimeHelper.GenerateRunContainerOptions(ctx, pod, container, podIP, podIPs, imageVolumes)
+func (m *kubeGenericRuntimeManager) generateContainerConfig(ctx context.Context, container *v1.Container, pod *v1.Pod, restartCount int, podIP, imageRef string, podIPs []string, nsTarget *kubecontainer.ContainerID, imageVolumes kubecontainer.ImageVolumes, runtimeHandler string) (*runtimeapi.ContainerConfig, func(), error) {
+	opts, cleanupAction, err := m.runtimeHelper.GenerateRunContainerOptions(ctx, pod, container, podIP, podIPs, imageVolumes, runtimeHandler)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -419,7 +408,7 @@ func (m *kubeGenericRuntimeManager) generateContainerConfig(ctx context.Context,
 		config.StopSignal = *stopsignal
 	}
 	// set platform specific configurations.
-	if err := m.applyPlatformSpecificContainerConfig(ctx, config, container, pod, uid, username, nsTarget); err != nil {
+	if err := m.applyPlatformSpecificContainerConfig(ctx, config, container, pod, uid, username, nsTarget, runtimeHandler); err != nil {
 		return nil, cleanupAction, err
 	}
 

@@ -11256,8 +11256,7 @@ func TestCheckCgroupNamespaceSupport(t *testing.T) {
 			kl.runtimeState.setRuntimeHandlers(tc.handlers)
 
 			container := v1.Container{Name: "ctr", HostCgroupNamespace: tc.hostCgroupNS}
-			pod := &v1.Pod{Spec: v1.PodSpec{Containers: []v1.Container{container}}}
-			err := kl.checkCgroupNamespaceSupport(pod, &container)
+			err := kl.checkCgroupNamespaceSupport(&container, "")
 			if tc.expectedErr == "" {
 				assert.NoError(t, err)
 			} else {

@@ -106,18 +106,25 @@ type RuntimeHandlerResolver interface {
 	LookupRuntimeHandler(runtimeClassName *string) (string, error)
 }
 
+// RuntimeHandlerForSandbox returns the runtime handler of a pod's sandbox. The
+// RuntimeClass may have been deleted, or recreated with another handler, since
+// the sandbox was created, so it is only looked up if there is no sandbox yet or
+// the runtime does not report the handler.
+func RuntimeHandlerForSandbox(pod *v1.Pod, sandbox *runtimeapi.PodSandboxStatus, resolver RuntimeHandlerResolver) (string, error) {
+	if pod.Spec.RuntimeClassName == nil || *pod.Spec.RuntimeClassName == "" {
+		// Some runtimes report the name of their default runtime here.
+		return "", nil
+	}
+	if handler := sandbox.GetRuntimeHandler(); handler != "" {
+		return handler, nil
+	}
+	return resolver.LookupRuntimeHandler(pod.Spec.RuntimeClassName)
+}
+
 // namespacesForPod returns the runtimeapi.NamespaceOption for a given pod.
 // An empty or nil pod can be used to get the namespace defaults for v1.Pod.
-func NamespacesForPod(ctx context.Context, pod *v1.Pod, runtimeHelper kubecontainer.RuntimeHelper, rcManager RuntimeHandlerResolver) (*runtimeapi.NamespaceOption, error) {
+func NamespacesForPod(ctx context.Context, pod *v1.Pod, runtimeHelper kubecontainer.RuntimeHelper, runtimeHandler string) (*runtimeapi.NamespaceOption, error) {
 	logger := klog.FromContext(ctx)
-	runtimeHandler := ""
-	if pod != nil && rcManager != nil {
-		var err error
-		runtimeHandler, err = rcManager.LookupRuntimeHandler(pod.Spec.RuntimeClassName)
-		if err != nil {
-			return nil, err
-		}
-	}
 	userNs, err := runtimeHelper.GetOrCreateUserNamespaceMappings(logger, pod, runtimeHandler)
 	if err != nil {
 		return nil, err

@@ -42,7 +42,16 @@ import (
 // createPodSandbox creates a pod sandbox and returns (podSandBoxID, message, error).
 func (m *kubeGenericRuntimeManager) createPodSandbox(ctx context.Context, pod *v1.Pod, attempt uint32) (string, string, error) {
 	logger := klog.FromContext(ctx)
-	podSandboxConfig, err := m.generatePodSandboxConfig(ctx, pod, attempt)
+	runtimeHandler, err := m.runtimeHandlerForSandbox(pod, nil)
+	if err != nil {
+		message := fmt.Sprintf("Failed to create sandbox for pod %q: %v", format.Pod(pod), err)
+		return "", message, err
+	}
+	if runtimeHandler != "" {
+		logger.V(2).Info("Running pod with runtime handler", "pod", klog.KObj(pod), "runtimeHandler", runtimeHandler)
+	}
+
+	podSandboxConfig, err := m.generatePodSandboxConfig(ctx, pod, attempt, runtimeHandler)
 	if err != nil {
 		message := fmt.Sprintf("Failed to generate sandbox config for pod %q: %v", format.Pod(pod), err)
 		logger.Error(err, "Failed to generate sandbox config for pod", "pod", klog.KObj(pod))
@@ -57,18 +66,6 @@ func (m *kubeGenericRuntimeManager) createPodSandbox(ctx context.Context, pod *v
 		return "", message, err
 	}
 
-	runtimeHandler := ""
-	if m.runtimeClassManager != nil {
-		runtimeHandler, err = m.runtimeClassManager.LookupRuntimeHandler(pod.Spec.RuntimeClassName)
-		if err != nil {
-			message := fmt.Sprintf("Failed to create sandbox for pod %q: %v", format.Pod(pod), err)
-			return "", message, err
-		}
-		if runtimeHandler != "" {
-			logger.V(2).Info("Running pod with runtime handler", "pod", klog.KObj(pod), "runtimeHandler", runtimeHandler)
-		}
-	}
-
 	podSandBoxID, err := m.runtimeService.RunPodSandbox(ctx, podSandboxConfig, runtimeHandler)
 	if err != nil {
 		message := fmt.Sprintf("Failed to create sandbox for pod %q: %v", format.Pod(pod), err)
@@ -79,8 +76,17 @@ func (m *kubeGenericRuntimeManager) createPodSandbox(ctx context.Context, pod *v
 	return podSandBoxID, "", nil
 }
 
+// runtimeHandlerForSandbox returns the runtime handler of the given sandbox, or
+// the one to create a new sandbox with if sandbox is nil.
+func (m *kubeGenericRuntimeManager) runtimeHandlerForSandbox(pod *v1.Pod, sandbox *runtimeapi.PodSandboxStatus) (string, error) {
+	if m.runtimeClassManager == nil {
+		return sandbox.GetRuntimeHandler(), nil
+	}
+	return runtimeutil.RuntimeHandlerForSandbox(pod, sandbox, m.runtimeClassManager)
+}
+
 // generatePodSandboxConfig generates pod sandbox config from v1.Pod.
-func (m *kubeGenericRuntimeManager) generatePodSandboxConfig(ctx context.Context, pod *v1.Pod, attempt uint32) (*runtimeapi.PodSandboxConfig, error) {
+func (m *kubeGenericRuntimeManager) generatePodSandboxConfig(ctx context.Context, pod *v1.Pod, attempt uint32, runtimeHandler string) (*runtimeapi.PodSandboxConfig, error) {
 	// TODO: deprecating podsandbox resource requirements in favor of the pod level cgroup
 	// Refer https://github.com/kubernetes/kubernetes/issues/29871
 	logger := klog.FromContext(ctx)
@@ -144,7 +150,7 @@ func (m *kubeGenericRuntimeManager) generatePodSandboxConfig(ctx context.Context
 		podSandboxConfig.PortMappings = portMappings
 	}
 
-	lc, err := m.generatePodSandboxLinuxConfig(ctx, pod)
+	lc, err := m.generatePodSandboxLinuxConfig(ctx, pod, runtimeHandler)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +175,7 @@ func (m *kubeGenericRuntimeManager) generatePodSandboxConfig(ctx context.Context
 // We've to call PodSandboxLinuxConfig always irrespective of the underlying OS as securityContext is not part of
 // podSandboxConfig. It is currently part of LinuxPodSandboxConfig. In future, if we have securityContext pulled out
 // in podSandboxConfig we should be able to use it.
-func (m *kubeGenericRuntimeManager) generatePodSandboxLinuxConfig(ctx context.Context, pod *v1.Pod) (*runtimeapi.LinuxPodSandboxConfig, error) {
+func (m *kubeGenericRuntimeManager) generatePodSandboxLinuxConfig(ctx context.Context, pod *v1.Pod, runtimeHandler string) (*runtimeapi.LinuxPodSandboxConfig, error) {
 	cgroupParent := m.runtimeHelper.GetPodCgroupParent(pod)
 	lc := &runtimeapi.LinuxPodSandboxConfig{
 		CgroupParent: cgroupParent,
@@ -204,7 +210,7 @@ func (m *kubeGenericRuntimeManager) generatePodSandboxLinuxConfig(ctx context.Co
 		if sc.RunAsGroup != nil && runtime.GOOS != "windows" {
 			lc.SecurityContext.RunAsGroup = &runtimeapi.Int64Value{Value: int64(*sc.RunAsGroup)}
 		}
-		namespaceOptions, err := runtimeutil.NamespacesForPod(ctx, pod, m.runtimeHelper, m.runtimeClassManager)
+		namespaceOptions, err := runtimeutil.NamespacesForPod(ctx, pod, m.runtimeHelper, runtimeHandler)
 		if err != nil {
 			return nil, err
 		}
